@@ -13,7 +13,7 @@ assert.deepEqual(manifest.permissions.sort(), ["activeTab", "offscreen", "script
 const referenced = [
   manifest.background.service_worker,
   ...manifest.content_scripts.flatMap((entry) => [...(entry.js || []), ...(entry.css || [])]),
-  ...manifest.web_accessible_resources.flatMap((entry) => entry.resources),
+  ...(manifest.web_accessible_resources || []).flatMap((entry) => entry.resources),
   "offscreen.html",
   "offscreen.js",
 ];

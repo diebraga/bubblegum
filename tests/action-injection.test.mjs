@@ -22,3 +22,13 @@ test("reinjection replaces a stale disconnected overlay", async () => {
   assert.match(content, /port\.onDisconnect\.addListener/);
   assert.match(content, /dispose\(\)/);
 });
+
+test("overlay does not load extension resources that become invalid after reload", async () => {
+  const content = await readFile(new URL("../content.js", import.meta.url), "utf8");
+  const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+
+  assert.doesNotMatch(content, /chrome\.runtime\.getURL\("content\.css"\)/);
+  assert.doesNotMatch(content, /<link rel="stylesheet"/);
+  assert.match(content, /<style>\$\{OVERLAY_CSS\}<\/style>/);
+  assert.equal(manifest.web_accessible_resources, undefined);
+});
