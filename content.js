@@ -1,14 +1,24 @@
 (() => {
-  if (globalThis.__bubblegumLoaded) return;
-  globalThis.__bubblegumLoaded = true;
-
   const HOST_ID = "bubblegum-overlay-host";
+  globalThis.__bubblegumInstance?.dispose?.();
+  document.getElementById(HOST_ID)?.remove();
+
   const port = chrome.runtime.connect({ name: "bubblegum-overlay" });
   let host = null;
   let shadow = null;
   let video = null;
   let peer = null;
+  let disposed = false;
   let state = { enabled: false, zoom: 1 };
+
+  function safePost(message) {
+    if (disposed) return;
+    try {
+      port.postMessage(message);
+    } catch {
+      dispose();
+    }
+  }
 
   function mount() {
     if (host?.isConnected) return;
@@ -31,17 +41,17 @@
     video = shadow.querySelector("video");
     shadow.addEventListener("click", ({ target }) => {
       const action = target.closest?.("button")?.dataset.action;
-      if (action === "close") port.postMessage({ type: "CLOSE" });
-      if (action === "zoom-in") port.postMessage({ type: "ZOOM", delta: 0.25 });
-      if (action === "zoom-out") port.postMessage({ type: "ZOOM", delta: -0.25 });
+      if (action === "close") safePost({ type: "CLOSE" });
+      if (action === "zoom-in") safePost({ type: "ZOOM", delta: 0.25 });
+      if (action === "zoom-out") safePost({ type: "ZOOM", delta: -0.25 });
       if (action === "retry") {
         hideError();
-        port.postMessage({ type: "RETRY" });
+        safePost({ type: "RETRY" });
       }
     });
     (document.documentElement || document.body).append(host);
     applyZoom();
-    port.postMessage({ type: "READY" });
+    safePost({ type: "READY" });
   }
 
   function unmount() {
@@ -50,6 +60,16 @@
     if (video) video.srcObject = null;
     host?.remove();
     host = shadow = video = null;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    unmount();
+    try { port.disconnect(); } catch {}
+    if (globalThis.__bubblegumInstance?.dispose === dispose) {
+      delete globalThis.__bubblegumInstance;
+    }
   }
 
   function applyZoom() {
@@ -77,12 +97,12 @@
       hideError();
     };
     peer.onicecandidate = ({ candidate }) => {
-      if (candidate) port.postMessage({ type: "ICE", candidate: candidate.toJSON() });
+      if (candidate) safePost({ type: "ICE", candidate: candidate.toJSON() });
     };
     await peer.setRemoteDescription({ type: "offer", sdp: message.sdp });
     const answer = await peer.createAnswer();
     await peer.setLocalDescription(answer);
-    port.postMessage({ type: "ANSWER", sdp: answer.sdp });
+    safePost({ type: "ANSWER", sdp: answer.sdp });
   }
 
   port.onMessage.addListener(async (message) => {
@@ -95,6 +115,8 @@
     if (message.type === "ICE" && peer) await peer.addIceCandidate(message.candidate).catch(() => {});
     if (message.type === "CAMERA_ERROR") showError(message.error);
   });
+  port.onDisconnect.addListener(dispose);
 
-  port.postMessage({ type: "GET_STATE" });
+  globalThis.__bubblegumInstance = { dispose };
+  safePost({ type: "GET_STATE" });
 })();

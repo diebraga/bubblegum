@@ -13,3 +13,12 @@ test("toolbar click injects Bubblegum into an already-open active page", async (
   assert.match(worker, /chrome\.action\.onClicked[\s\S]*setEnabled\(true\)/);
   assert.doesNotMatch(worker, /setEnabled\(!state\.enabled\)/);
 });
+
+test("reinjection replaces a stale disconnected overlay", async () => {
+  const content = await readFile(new URL("../content.js", import.meta.url), "utf8");
+
+  assert.doesNotMatch(content, /if \(globalThis\.__bubblegumLoaded\) return/);
+  assert.match(content, /globalThis\.__bubblegumInstance\?\.dispose\?\.\(\)/);
+  assert.match(content, /port\.onDisconnect\.addListener/);
+  assert.match(content, /dispose\(\)/);
+});
