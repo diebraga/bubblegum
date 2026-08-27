@@ -8,7 +8,7 @@ const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"))
 
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.minimum_chrome_version, "116");
-assert.deepEqual(manifest.permissions.sort(), ["offscreen", "storage"]);
+assert.deepEqual(manifest.permissions.sort(), ["activeTab", "offscreen", "scripting", "storage"]);
 
 const referenced = [
   manifest.background.service_worker,

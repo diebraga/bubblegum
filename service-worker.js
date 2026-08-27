@@ -55,9 +55,18 @@ async function setEnabled(enabled) {
   if (!next.enabled) await stopOffscreenDocument();
 }
 
-chrome.action.onClicked.addListener(async () => {
-  await loadState();
-  await setEnabled(!state.enabled);
+async function injectIntoActivePage(tab) {
+  if (!tab?.id || !/^https?:/.test(tab.url || "")) return;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+  } catch (error) {
+    console.warn("Bubblegum could not run on this page.", error);
+  }
+}
+
+chrome.action.onClicked.addListener(async (tab) => {
+  await injectIntoActivePage(tab);
+  await setEnabled(true);
 });
 
 chrome.runtime.onConnect.addListener((port) => {
