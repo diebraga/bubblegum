@@ -31,7 +31,7 @@ async function createPeer(peerId) {
       type: "CAMERA_ERROR",
       peerId,
       error: error?.name === "NotAllowedError"
-        ? "Camera permission was denied. Allow Camera for Chrome, then press Retry."
+        ? "Camera permission is required. Press Retry to open Bubblegum's camera approval page."
         : "Bubblegum could not open the camera. Check that no restriction is blocking it.",
     });
   }

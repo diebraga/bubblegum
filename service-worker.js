@@ -47,6 +47,14 @@ async function stopOffscreenDocument() {
   }
 }
 
+async function restartCameraForConnectedOverlays() {
+  await stopOffscreenDocument();
+  await ensureOffscreenDocument();
+  for (const peerId of ports.keys()) {
+    chrome.runtime.sendMessage({ target: "offscreen", type: "CREATE_PEER", peerId });
+  }
+}
+
 async function setEnabled(enabled) {
   await loadState();
   const next = reduceState(state, enabled ? { type: "SET_ENABLED", enabled: true } : { type: "CLOSE" });
@@ -82,8 +90,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (routedMessage.type === "GET_STATE") return port.postMessage({ type: "STATE", state, peerId });
     if (routedMessage.type === "CLOSE") return setEnabled(false);
     if (routedMessage.type === "RETRY") {
-      await ensureOffscreenDocument();
-      return chrome.runtime.sendMessage({ target: "offscreen", type: "CREATE_PEER", peerId });
+      return chrome.tabs.create({ url: chrome.runtime.getURL("permission.html") });
     }
     if (routedMessage.type === "ZOOM") {
       await loadState();
@@ -105,7 +112,12 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message?.target !== "worker" || typeof message.peerId !== "string") return;
+  if (message?.target !== "worker") return;
+  if (message.type === "CAMERA_GRANTED") {
+    restartCameraForConnectedOverlays();
+    return;
+  }
+  if (typeof message.peerId !== "string") return;
   const port = ports.get(message.peerId);
   if (port) port.postMessage(message);
 });

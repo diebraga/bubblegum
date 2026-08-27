@@ -16,6 +16,8 @@ const referenced = [
   ...(manifest.web_accessible_resources || []).flatMap((entry) => entry.resources),
   "offscreen.html",
   "offscreen.js",
+  "permission.html",
+  "permission.js",
 ];
 await Promise.all([...new Set(referenced)].map((file) => access(join(root, file))));
 
