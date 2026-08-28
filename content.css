@@ -69,7 +69,20 @@ button {
 }
 
 button:hover { background: #2563eb; }
+button:disabled { cursor: wait; opacity: 0.72; }
 button[data-action="close"]:hover { background: #dc2626; }
+button[data-action="record"] { position: relative; color: #f87171; }
+button[data-action="record"].recording { background: #dc2626; color: white; }
+
+.recording-time {
+  display: block;
+  margin-top: -4px;
+  color: white;
+  font: 600 10px/1 monospace;
+  text-align: center;
+}
+
+.recording-time[hidden] { display: none; }
 
 .error {
   position: absolute;

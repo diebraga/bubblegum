@@ -8,7 +8,7 @@ const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"))
 
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.minimum_chrome_version, "116");
-assert.deepEqual(manifest.permissions.sort(), ["activeTab", "offscreen", "scripting", "storage"]);
+assert.deepEqual(manifest.permissions.sort(), ["activeTab", "downloads", "offscreen", "scripting", "storage", "tabCapture"]);
 
 const referenced = [
   manifest.background.service_worker,
@@ -27,7 +27,8 @@ const combined = sources.join("\n");
 
 assert.doesNotMatch(combined, /<script[^>]+src=["']https?:/i);
 assert.doesNotMatch(combined, /\bonclick\s*=/i);
-assert.doesNotMatch(combined, /getUserMedia\([\s\S]*?audio\s*:\s*true/);
-assert.match(await readFile(join(root, "offscreen.js"), "utf8"), /audio:\s*false/);
+const offscreenSource = await readFile(join(root, "offscreen.js"), "utf8");
+assert.match(offscreenSource, /getCameraStream[\s\S]*?audio:\s*false/);
+assert.match(offscreenSource, /startRecording[\s\S]*?audio:\s*true/);
 
 console.log(`Bubblegum validation passed (${new Set(referenced).size} referenced files checked).`);

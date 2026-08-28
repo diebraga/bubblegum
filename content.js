@@ -11,7 +11,12 @@
     .controls { position: absolute; top: 8px; right: 0; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
     button { width: 36px; height: 36px; padding: 0; border: 2px solid rgba(255,255,255,.92); border-radius: 12px; background: rgba(24,24,27,.92); color: white; font: 600 22px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
     button:hover { background: #2563eb; }
+    button:disabled { cursor: wait; opacity: .72; }
     button[data-action="close"]:hover { background: #dc2626; }
+    button[data-action="record"] { position: relative; color: #f87171; }
+    button[data-action="record"].recording { background: #dc2626; color: white; }
+    .recording-time { display: block; margin-top: -4px; color: white; font: 600 10px/1 monospace; text-align: center; }
+    .recording-time[hidden] { display: none; }
     .error { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px; border-radius: 10px; background: rgba(24,24,27,.92); color: white; font-size: 13px; line-height: 1.25; pointer-events: auto; }
     .error[hidden] { display: none; }
     .retry { width: auto; height: 28px; margin-top: 8px; padding: 0 10px; font-size: 13px; }
@@ -26,6 +31,9 @@
   let video = null;
   let peer = null;
   let drag = null;
+  let peerId = null;
+  let recordingState = { status: "idle", ownerPeerId: null, startedAt: null, error: null };
+  let recordingTimer = null;
   let disposed = false;
   let state = { enabled: false, zoom: 1 };
 
@@ -83,6 +91,38 @@
     }
   }
 
+  function formatElapsed(milliseconds) {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+    return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  function stopRecordingTimer() {
+    if (recordingTimer) clearInterval(recordingTimer);
+    recordingTimer = null;
+  }
+
+  function renderRecordingState() {
+    if (!shadow) return;
+    const button = shadow.querySelector('[data-action="record"]');
+    const time = shadow.querySelector(".recording-time");
+    const owned = recordingState.ownerPeerId === peerId;
+    const active = owned && recordingState.status === "recording";
+    const busy = ["starting", "stopping"].includes(recordingState.status);
+    button.disabled = busy || (!owned && recordingState.status !== "idle");
+    button.classList.toggle("recording", active);
+    button.textContent = active ? "■" : owned && busy ? "…" : "●";
+    button.title = active ? "Stop and save recording" : "Start recording";
+    button.setAttribute("aria-label", button.title);
+    time.hidden = !active;
+    stopRecordingTimer();
+    if (active) {
+      const update = () => { time.textContent = formatElapsed(Date.now() - recordingState.startedAt); };
+      update();
+      recordingTimer = setInterval(update, 1000);
+    }
+    if (recordingState.error) showError(recordingState.error);
+  }
+
   function mount() {
     if (host?.isConnected) return;
     host = document.createElement("div");
@@ -99,6 +139,8 @@
           <button data-action="close" title="Close Bubblegum">×</button>
           <button data-action="zoom-in" title="Zoom in">+</button>
           <button data-action="zoom-out" title="Zoom out">−</button>
+          <button data-action="record" title="Start recording" aria-label="Start recording">●</button>
+          <span class="recording-time" hidden>00:00</span>
         </div>
       </div>`;
     viewport = shadow.querySelector(".viewport");
@@ -112,6 +154,10 @@
       if (action === "close") safePost({ type: "CLOSE" });
       if (action === "zoom-in") safePost({ type: "ZOOM", delta: 0.25 });
       if (action === "zoom-out") safePost({ type: "ZOOM", delta: -0.25 });
+      if (action === "record") {
+        hideError();
+        safePost({ type: recordingState.status === "recording" ? "STOP_RECORDING" : "START_RECORDING" });
+      }
       if (action === "retry") {
         hideError();
         safePost({ type: "RETRY" });
@@ -120,11 +166,13 @@
     (document.documentElement || document.body).append(host);
     window.addEventListener("resize", clampOverlayToViewport);
     applyZoom();
+    renderRecordingState();
     safePost({ type: "READY" });
   }
 
   function unmount() {
     endDrag();
+    stopRecordingTimer();
     window.removeEventListener("resize", clampOverlayToViewport);
     peer?.close();
     peer = null;
@@ -179,8 +227,14 @@
   port.onMessage.addListener(async (message) => {
     if (message.type === "STATE") {
       state = message.state;
+      if (message.peerId) peerId = message.peerId;
       if (state.enabled) mount(); else unmount();
       applyZoom();
+      renderRecordingState();
+    }
+    if (message.type === "RECORDING_STATE") {
+      recordingState = message.state;
+      renderRecordingState();
     }
     if (message.type === "OFFER" && state.enabled) await acceptOffer(message);
     if (message.type === "ICE" && peer) await peer.addIceCandidate(message.candidate).catch(() => {});

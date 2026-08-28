@@ -15,6 +15,12 @@ test("overlay is isolated, right-aligned, vertically draggable, and compact", as
   assert.match(js, /addEventListener\("pointercancel"/);
   assert.match(js, /setPointerCapture/);
   assert.match(js, /releasePointerCapture/);
+  assert.match(js, /data-action="record"/);
+  assert.match(js, /START_RECORDING/);
+  assert.match(js, /STOP_RECORDING/);
+  assert.match(js, /RECORDING_STATE/);
+  assert.match(js, /setInterval/);
+  assert.match(js, /clearInterval/);
   assert.match(js, /Math\.max\(\s*EDGE_MARGIN/);
   assert.match(js, /window\.innerHeight/);
   assert.match(js, /addEventListener\("resize"/);
@@ -28,6 +34,7 @@ test("overlay is isolated, right-aligned, vertically draggable, and compact", as
   assert.match(css, /touch-action:\s*none/);
   assert.match(css, /cursor:\s*grab/);
   assert.match(css, /cursor:\s*grabbing/);
+  assert.match(css, /button\[data-action="record"\]\.recording/);
   assert.match(css, /transform:\s*scale\(var\(--bubblegum-zoom\)\)/);
   assert.doesNotMatch(css, /inset:\s*0/);
 });
