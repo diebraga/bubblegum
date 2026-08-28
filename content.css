@@ -30,8 +30,12 @@
   border-radius: 16px;
   background: #18181b;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
 }
+
+.viewport.dragging { cursor: grabbing; }
 
 video {
   width: 100%;
@@ -39,6 +43,7 @@ video {
   object-fit: cover;
   transform: scale(var(--bubblegum-zoom));
   transform-origin: center;
+  pointer-events: none;
 }
 
 .controls {

@@ -1,11 +1,13 @@
 (() => {
   const HOST_ID = "bubblegum-overlay-host";
+  const EDGE_MARGIN = 16;
   const OVERLAY_CSS = `
     :host { all: initial; position: fixed; top: 16px; right: 16px; z-index: 2147483647; width: 284px; height: 240px; pointer-events: none; }
     * { box-sizing: border-box; }
     .shell { position: relative; width: 100%; height: 100%; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .viewport { position: absolute; top: 0; right: 44px; width: 240px; height: 240px; overflow: hidden; border: 3px solid rgba(255,255,255,.92); border-radius: 16px; background: #18181b; box-shadow: 0 8px 28px rgba(0,0,0,.32); pointer-events: none; }
-    video { width: 100%; height: 100%; object-fit: cover; transform: scale(var(--bubblegum-zoom)); transform-origin: center; }
+    .viewport { position: absolute; top: 0; right: 44px; width: 240px; height: 240px; overflow: hidden; border: 3px solid rgba(255,255,255,.92); border-radius: 16px; background: #18181b; box-shadow: 0 8px 28px rgba(0,0,0,.32); pointer-events: auto; touch-action: none; cursor: grab; }
+    .viewport.dragging { cursor: grabbing; }
+    video { width: 100%; height: 100%; object-fit: cover; transform: scale(var(--bubblegum-zoom)); transform-origin: center; pointer-events: none; }
     .controls { position: absolute; top: 8px; right: 0; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
     button { width: 36px; height: 36px; padding: 0; border: 2px solid rgba(255,255,255,.92); border-radius: 12px; background: rgba(24,24,27,.92); color: white; font: 600 22px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
     button:hover { background: #2563eb; }
@@ -20,8 +22,10 @@
   const port = chrome.runtime.connect({ name: "bubblegum-overlay" });
   let host = null;
   let shadow = null;
+  let viewport = null;
   let video = null;
   let peer = null;
+  let drag = null;
   let disposed = false;
   let state = { enabled: false, zoom: 1 };
 
@@ -31,6 +35,51 @@
       port.postMessage(message);
     } catch {
       dispose();
+    }
+  }
+
+  function clampTop(top) {
+    if (!host) return EDGE_MARGIN;
+    const maximum = Math.max(
+      EDGE_MARGIN,
+      window.innerHeight - host.offsetHeight - EDGE_MARGIN,
+    );
+    return Math.min(Math.max(top, EDGE_MARGIN), maximum);
+  }
+
+  function setOverlayTop(top) {
+    if (host) host.style.top = `${clampTop(top)}px`;
+  }
+
+  function clampOverlayToViewport() {
+    if (host) setOverlayTop(host.getBoundingClientRect().top);
+  }
+
+  function startDrag(event) {
+    if (event.button !== 0 || event.target.closest?.("button")) return;
+    drag = {
+      pointerId: event.pointerId,
+      pointerY: event.clientY,
+      hostTop: host.getBoundingClientRect().top,
+    };
+    viewport.setPointerCapture(event.pointerId);
+    viewport.classList.add("dragging");
+    event.preventDefault();
+  }
+
+  function moveDrag(event) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    setOverlayTop(drag.hostTop + event.clientY - drag.pointerY);
+    event.preventDefault();
+  }
+
+  function endDrag(event) {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    const pointerId = drag.pointerId;
+    drag = null;
+    viewport?.classList.remove("dragging");
+    if (viewport?.hasPointerCapture(pointerId)) {
+      viewport.releasePointerCapture(pointerId);
     }
   }
 
@@ -52,7 +101,12 @@
           <button data-action="zoom-out" title="Zoom out">−</button>
         </div>
       </div>`;
+    viewport = shadow.querySelector(".viewport");
     video = shadow.querySelector("video");
+    viewport.addEventListener("pointerdown", startDrag);
+    viewport.addEventListener("pointermove", moveDrag);
+    viewport.addEventListener("pointerup", endDrag);
+    viewport.addEventListener("pointercancel", endDrag);
     shadow.addEventListener("click", ({ target }) => {
       const action = target.closest?.("button")?.dataset.action;
       if (action === "close") safePost({ type: "CLOSE" });
@@ -64,16 +118,19 @@
       }
     });
     (document.documentElement || document.body).append(host);
+    window.addEventListener("resize", clampOverlayToViewport);
     applyZoom();
     safePost({ type: "READY" });
   }
 
   function unmount() {
+    endDrag();
+    window.removeEventListener("resize", clampOverlayToViewport);
     peer?.close();
     peer = null;
     if (video) video.srcObject = null;
     host?.remove();
-    host = shadow = video = null;
+    host = shadow = viewport = video = null;
   }
 
   function dispose() {
