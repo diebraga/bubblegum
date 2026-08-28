@@ -14,3 +14,15 @@ test("Retry opens a visible video-only camera permission page", async () => {
   assert.match(page, /track\.stop\(\)/);
   assert.doesNotMatch(page, /audio:\s*true/);
 });
+
+test("recording can open a visible microphone-only permission page", async () => {
+  const worker = await readFile(new URL("../service-worker.js", import.meta.url), "utf8");
+  const page = await readFile(new URL("../microphone-permission.js", import.meta.url), "utf8");
+  const html = await readFile(new URL("../microphone-permission.html", import.meta.url), "utf8");
+
+  assert.match(worker, /microphone-permission\.html/);
+  assert.match(html, /Enable Microphone/);
+  assert.match(page, /getUserMedia\(\{\s*video:\s*false,\s*audio:\s*true\s*\}\)/);
+  assert.match(page, /track\.stop\(\)/);
+  assert.doesNotMatch(page, /video:\s*true/);
+});

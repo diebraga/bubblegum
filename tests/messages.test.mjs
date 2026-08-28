@@ -9,6 +9,7 @@ test("accepts supported control and signaling messages", () => {
     { type: "TOGGLE" },
     { type: "CLOSE" },
     { type: "RETRY" },
+    { type: "RETRY_MICROPHONE" },
     { type: "START_RECORDING" },
     { type: "STOP_RECORDING" },
     { type: "ZOOM", delta: 0.25 },

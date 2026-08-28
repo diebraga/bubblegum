@@ -175,6 +175,9 @@ chrome.runtime.onConnect.addListener((port) => {
     if (routedMessage.type === "RETRY") {
       return chrome.tabs.create({ url: chrome.runtime.getURL("permission.html") });
     }
+    if (routedMessage.type === "RETRY_MICROPHONE") {
+      return chrome.tabs.create({ url: chrome.runtime.getURL("microphone-permission.html") });
+    }
     if (routedMessage.type === "ZOOM") {
       await loadState();
       return saveAndBroadcast(reduceState(state, routedMessage));

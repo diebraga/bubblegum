@@ -34,6 +34,7 @@
   let peerId = null;
   let recordingState = { status: "idle", ownerPeerId: null, startedAt: null, error: null };
   let recordingTimer = null;
+  let retryAction = "RETRY";
   let disposed = false;
   let state = { enabled: false, zoom: 1 };
 
@@ -160,7 +161,7 @@
       }
       if (action === "retry") {
         hideError();
-        safePost({ type: "RETRY" });
+        safePost({ type: retryAction });
       }
     });
     (document.documentElement || document.body).append(host);
@@ -197,6 +198,7 @@
 
   function showError(message) {
     if (!shadow) return;
+    retryAction = /microphone/i.test(message) ? "RETRY_MICROPHONE" : "RETRY";
     const box = shadow.querySelector(".error");
     box.querySelector("span").textContent = message;
     box.hidden = false;

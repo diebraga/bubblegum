@@ -18,6 +18,8 @@ const referenced = [
   "offscreen.js",
   "permission.html",
   "permission.js",
+  "microphone-permission.html",
+  "microphone-permission.js",
 ];
 await Promise.all([...new Set(referenced)].map((file) => access(join(root, file))));
 
