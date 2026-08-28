@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "A square, fixed webcam overlay for Chrome lessons.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "offscreen", "scripting", "storage"],
+  "permissions": ["activeTab", "downloads", "offscreen", "scripting", "storage", "tabCapture"],
   "action": {
     "default_title": "Toggle Bubblegum"
   },
