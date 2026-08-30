@@ -19,6 +19,12 @@ test("overlay is isolated, right-aligned, vertically draggable, and compact", as
   assert.match(js, /START_RECORDING/);
   assert.match(js, /STOP_RECORDING/);
   assert.match(js, /RECORDING_STATE/);
+  assert.match(js, /data-action="telegram"/);
+  assert.match(js, /data-action="settings"/);
+  assert.match(js, /SEND_LATEST_TO_TELEGRAM/);
+  assert.match(js, /OPEN_OPTIONS/);
+  assert.match(js, /FINISHED_RECORDING_STATE/);
+  assert.match(js, /Recording too large for Telegram/);
   assert.match(js, /setInterval/);
   assert.match(js, /clearInterval/);
   assert.match(js, /Math\.max\(\s*EDGE_MARGIN/);

@@ -7,6 +7,11 @@ import {
   markRecordingStarted,
   markRecordingStopping,
 } from "./lib/recording.js";
+import {
+  MAX_TELEGRAM_BYTES,
+  formatLessonCaption,
+  normalizeTelegramSettings,
+} from "./lib/telegram.js";
 
 const ports = new Map();
 let state = { ...initialState };
@@ -14,6 +19,10 @@ let loaded = false;
 let creatingOffscreen = null;
 let recordingState = { ...initialRecordingState };
 let recordingCompletion = null;
+let finishedRecordingState = {
+  status: "unavailable", sessionId: null, size: 0, createdAt: null, configured: false, error: null,
+};
+let pendingTelegramSend = null;
 
 function createDeferred() {
   let resolve;
@@ -38,6 +47,27 @@ function broadcastRecordingState() {
   for (const { port } of ports.values()) {
     port.postMessage({ type: "RECORDING_STATE", state: recordingState });
   }
+}
+
+function broadcastFinishedRecordingState() {
+  for (const { port } of ports.values()) {
+    port.postMessage({ type: "FINISHED_RECORDING_STATE", state: finishedRecordingState });
+  }
+}
+
+async function loadTelegramSettings() {
+  const stored = await chrome.storage.local.get("telegramSettings");
+  return normalizeTelegramSettings(stored.telegramSettings);
+}
+
+async function refreshTelegramConfiguration() {
+  const settings = await loadTelegramSettings();
+  finishedRecordingState = {
+    ...finishedRecordingState,
+    configured: Boolean(settings.botToken && settings.chatId),
+  };
+  broadcastFinishedRecordingState();
+  return settings;
 }
 
 async function hasOffscreenDocument() {
@@ -66,15 +96,30 @@ async function stopOffscreenDocument() {
     chrome.runtime.sendMessage({ target: "offscreen", type: "STOP" });
     await chrome.offscreen.closeDocument();
   }
+  finishedRecordingState = {
+    status: "unavailable", sessionId: null, size: 0, createdAt: null, configured: false, error: null,
+  };
+  pendingTelegramSend = null;
+  broadcastFinishedRecordingState();
 }
 
 async function startRecording(peerId) {
-  if (recordingState.status !== "idle") {
+  if (recordingState.status !== "idle" || finishedRecordingState.status === "sending") {
     broadcastRecordingState();
     return;
   }
   const owner = ports.get(peerId);
   if (!Number.isInteger(owner?.tabId)) return;
+
+  if (finishedRecordingState.sessionId) {
+    chrome.runtime.sendMessage({
+      target: "offscreen", type: "DISCARD_FINISHED_RECORDING", sessionId: finishedRecordingState.sessionId,
+    }).catch(() => {});
+  }
+  finishedRecordingState = {
+    ...finishedRecordingState, status: "unavailable", sessionId: null, size: 0, createdAt: null, error: null,
+  };
+  broadcastFinishedRecordingState();
 
   const sessionId = crypto.randomUUID();
   recordingState = beginRecording(recordingState, {
@@ -100,6 +145,38 @@ async function startRecording(peerId) {
     recordingCompletion.resolve();
     recordingCompletion = null;
     broadcastRecordingState();
+  }
+}
+
+async function sendLatestToTelegram() {
+  if (!["ready", "failed"].includes(finishedRecordingState.status)) return;
+  const settings = await refreshTelegramConfiguration();
+  if (!settings.botToken || !settings.chatId) return;
+  if (finishedRecordingState.size > MAX_TELEGRAM_BYTES) return;
+
+  const sessionId = finishedRecordingState.sessionId;
+  const lessonNumber = settings.nextLessonNumber;
+  const sentAt = new Date();
+  pendingTelegramSend = { sessionId, lessonNumber, sentAt: sentAt.toISOString() };
+  finishedRecordingState = { ...finishedRecordingState, status: "sending", error: null };
+  broadcastFinishedRecordingState();
+  try {
+    await chrome.runtime.sendMessage({
+      target: "offscreen",
+      type: "SEND_RECORDING_TO_TELEGRAM",
+      sessionId,
+      botToken: settings.botToken,
+      chatId: settings.chatId,
+      caption: formatLessonCaption({ lessonNumber, date: sentAt, hashtags: settings.hashtags }),
+    });
+  } catch {
+    finishedRecordingState = {
+      ...finishedRecordingState,
+      status: "failed",
+      error: "Bubblegum could not reach the recording process. Record a new lesson and retry.",
+    };
+    pendingTelegramSend = null;
+    broadcastFinishedRecordingState();
   }
 }
 
@@ -163,6 +240,9 @@ chrome.runtime.onConnect.addListener((port) => {
   loadState().then(() => {
     port.postMessage({ type: "STATE", state, peerId });
     port.postMessage({ type: "RECORDING_STATE", state: recordingState });
+    refreshTelegramConfiguration().then(() => {
+      port.postMessage({ type: "FINISHED_RECORDING_STATE", state: finishedRecordingState });
+    });
   });
 
   port.onMessage.addListener(async (message) => {
@@ -172,6 +252,8 @@ chrome.runtime.onConnect.addListener((port) => {
     if (routedMessage.type === "CLOSE") return setEnabled(false);
     if (routedMessage.type === "START_RECORDING") return startRecording(peerId);
     if (routedMessage.type === "STOP_RECORDING") return stopRecording(peerId);
+    if (routedMessage.type === "SEND_LATEST_TO_TELEGRAM") return sendLatestToTelegram();
+    if (routedMessage.type === "OPEN_OPTIONS") return chrome.runtime.openOptionsPage();
     if (routedMessage.type === "RETRY") {
       return chrome.tabs.create({ url: chrome.runtime.getURL("permission.html") });
     }
@@ -209,19 +291,46 @@ async function handleWorkerMessage(message) {
     return;
   }
   if (message.type === "RECORDING_READY" && message.sessionId === recordingState.sessionId) {
-    try {
-      await chrome.downloads.download({ url: message.url, filename: message.filename, saveAs: false });
-      recordingState = finishRecording(recordingState, message.sessionId);
-    } catch {
-      recordingState = finishRecording(recordingState, message.sessionId, "Bubblegum could not save the recording.");
-    } finally {
-      chrome.runtime.sendMessage({
-        target: "offscreen", type: "RELEASE_RECORDING_URL", sessionId: message.sessionId,
-      }).catch(() => {});
-      recordingCompletion?.resolve();
-      recordingCompletion = null;
-      broadcastRecordingState();
-    }
+    const settings = await loadTelegramSettings();
+    recordingState = finishRecording(recordingState, message.sessionId);
+    finishedRecordingState = {
+      status: message.size > MAX_TELEGRAM_BYTES ? "too_large" : "ready",
+      sessionId: message.sessionId,
+      size: message.size,
+      createdAt: message.createdAt,
+      configured: Boolean(settings.botToken && settings.chatId),
+      error: message.size > MAX_TELEGRAM_BYTES
+        ? "Recording too large for Telegram (50 MB max), trim it first."
+        : null,
+    };
+    recordingCompletion?.resolve();
+    recordingCompletion = null;
+    broadcastRecordingState();
+    broadcastFinishedRecordingState();
+    return;
+  }
+  if (message.type === "TELEGRAM_SEND_SUCCEEDED" && message.sessionId === pendingTelegramSend?.sessionId) {
+    const latestSettings = await loadTelegramSettings();
+    const nextSettings = {
+      ...latestSettings,
+      nextLessonNumber: pendingTelegramSend.lessonNumber + 1,
+    };
+    const lastSentLesson = {
+      lessonNumber: pendingTelegramSend.lessonNumber,
+      sentAt: pendingTelegramSend.sentAt,
+      messageId: message.messageId,
+      method: message.method,
+    };
+    await chrome.storage.local.set({ telegramSettings: nextSettings, lastSentLesson });
+    finishedRecordingState = { ...finishedRecordingState, status: "sent", error: null };
+    pendingTelegramSend = null;
+    broadcastFinishedRecordingState();
+    return;
+  }
+  if (message.type === "TELEGRAM_SEND_FAILED" && message.sessionId === pendingTelegramSend?.sessionId) {
+    finishedRecordingState = { ...finishedRecordingState, status: "failed", error: message.error };
+    pendingTelegramSend = null;
+    broadcastFinishedRecordingState();
     return;
   }
   if (message.type === "RECORDING_ERROR" && message.sessionId === recordingState.sessionId) {
@@ -242,3 +351,6 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => loadState());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.telegramSettings) refreshTelegramConfiguration();
+});

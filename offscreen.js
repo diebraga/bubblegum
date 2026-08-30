@@ -1,8 +1,11 @@
 import { formatRecordingFilename, selectRecordingMimeType } from "./lib/recording.js";
+import { sendBlobToTelegram } from "./lib/telegram.js";
 
 const peers = new Map();
 let cameraStream = null;
 let recording = null;
+let finishedRecording = null;
+let telegramSending = false;
 
 async function getCameraStream() {
   if (cameraStream?.active) return cameraStream;
@@ -52,12 +55,20 @@ function stopTracks(...streams) {
 }
 
 async function startRecording(sessionId, streamId) {
+  if (telegramSending) {
+    chrome.runtime.sendMessage({
+      target: "worker", type: "RECORDING_ERROR", sessionId,
+      error: "Wait for the Telegram send to finish before recording again.",
+    });
+    return;
+  }
   if (recording) {
     chrome.runtime.sendMessage({
       target: "worker", type: "RECORDING_ERROR", sessionId, error: "Another recording is already active.",
     });
     return;
   }
+  finishedRecording = null;
 
   let tabStream;
   let microphoneStream;
@@ -82,9 +93,7 @@ async function startRecording(sessionId, streamId) {
     ]);
     const mimeType = selectRecordingMimeType(MediaRecorder.isTypeSupported.bind(MediaRecorder));
     const recorder = new MediaRecorder(output, mimeType ? { mimeType } : undefined);
-    const current = {
-      sessionId, recorder, chunks: [], tabStream, microphoneStream, audioContext, url: null,
-    };
+    const current = { sessionId, recorder, chunks: [], tabStream, microphoneStream, audioContext };
     recording = current;
     recorder.ondataavailable = ({ data }) => { if (data.size) current.chunks.push(data); };
     recorder.onstop = () => finalizeRecording(current);
@@ -112,20 +121,48 @@ async function finalizeRecording(current) {
   stopTracks(current.tabStream, current.microphoneStream);
   await current.audioContext.close().catch(() => {});
   const blob = new Blob(current.chunks, { type: current.recorder.mimeType || "video/webm" });
-  current.url = URL.createObjectURL(blob);
+  const createdAt = new Date().toISOString();
+  const filename = formatRecordingFilename();
+  finishedRecording = { sessionId: current.sessionId, blob, createdAt, filename };
+  recording = null;
   chrome.runtime.sendMessage({
     target: "worker",
     type: "RECORDING_READY",
     sessionId: current.sessionId,
-    url: current.url,
-    filename: formatRecordingFilename(),
+    size: blob.size,
+    createdAt,
+    filename,
   });
 }
 
-function releaseRecordingUrl(sessionId) {
-  if (recording?.sessionId !== sessionId) return;
-  if (recording.url) URL.revokeObjectURL(recording.url);
-  recording = null;
+async function sendFinishedRecording(message) {
+  if (telegramSending || finishedRecording?.sessionId !== message.sessionId) return;
+  telegramSending = true;
+  try {
+    const result = await sendBlobToTelegram({
+      fetchImpl: fetch,
+      blob: finishedRecording.blob,
+      filename: finishedRecording.filename,
+      botToken: message.botToken,
+      chatId: message.chatId,
+      caption: message.caption,
+    });
+    finishedRecording = null;
+    chrome.runtime.sendMessage({
+      target: "worker", type: "TELEGRAM_SEND_SUCCEEDED", sessionId: message.sessionId, ...result,
+    });
+  } catch (error) {
+    chrome.runtime.sendMessage({
+      target: "worker", type: "TELEGRAM_SEND_FAILED", sessionId: message.sessionId,
+      error: error?.message || "Telegram could not send the recording.",
+    });
+  } finally {
+    telegramSending = false;
+  }
+}
+
+function discardFinishedRecording(sessionId) {
+  if (!sessionId || finishedRecording?.sessionId === sessionId) finishedRecording = null;
 }
 
 function failRecording(current, error) {
@@ -140,6 +177,7 @@ function failRecording(current, error) {
 
 function stopAll() {
   if (recording?.recorder.state !== "inactive") recording.recorder.stop();
+  finishedRecording = null;
   for (const peer of peers.values()) peer.close();
   peers.clear();
   for (const track of cameraStream?.getTracks() || []) track.stop();
@@ -158,6 +196,7 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "PEER_CLOSED") closePeer(message.peerId);
   if (message.type === "START_RECORDING") startRecording(message.sessionId, message.streamId);
   if (message.type === "STOP_RECORDING") stopRecording(message.sessionId);
-  if (message.type === "RELEASE_RECORDING_URL") releaseRecordingUrl(message.sessionId);
+  if (message.type === "SEND_RECORDING_TO_TELEGRAM") sendFinishedRecording(message);
+  if (message.type === "DISCARD_FINISHED_RECORDING") discardFinishedRecording(message.sessionId);
   if (message.type === "STOP") stopAll();
 });

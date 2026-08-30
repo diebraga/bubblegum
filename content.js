@@ -8,13 +8,14 @@
     .viewport { position: absolute; top: 0; right: 44px; width: 240px; height: 240px; overflow: hidden; border: 3px solid rgba(255,255,255,.92); border-radius: 16px; background: #18181b; box-shadow: 0 8px 28px rgba(0,0,0,.32); pointer-events: auto; touch-action: none; cursor: grab; }
     .viewport.dragging { cursor: grabbing; }
     video { width: 100%; height: 100%; object-fit: cover; transform: scale(var(--bubblegum-zoom)); transform-origin: center; pointer-events: none; }
-    .controls { position: absolute; top: 8px; right: 0; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
-    button { width: 36px; height: 36px; padding: 0; border: 2px solid rgba(255,255,255,.92); border-radius: 12px; background: rgba(24,24,27,.92); color: white; font: 600 22px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
+    .controls { position: absolute; top: 4px; right: 0; display: flex; flex-direction: column; gap: 5px; pointer-events: auto; }
+    button { width: 36px; height: 32px; padding: 0; border: 2px solid rgba(255,255,255,.92); border-radius: 10px; background: rgba(24,24,27,.92); color: white; font: 600 19px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
     button:hover { background: #2563eb; }
     button:disabled { cursor: wait; opacity: .72; }
     button[data-action="close"]:hover { background: #dc2626; }
     button[data-action="record"] { position: relative; color: #f87171; }
     button[data-action="record"].recording { background: #dc2626; color: white; }
+    button[data-action="telegram"].sent { background: #16a34a; color: white; }
     .recording-time { display: block; margin-top: -4px; color: white; font: 600 10px/1 monospace; text-align: center; }
     .recording-time[hidden] { display: none; }
     .error { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px; border-radius: 10px; background: rgba(24,24,27,.92); color: white; font-size: 13px; line-height: 1.25; pointer-events: auto; }
@@ -33,6 +34,7 @@
   let drag = null;
   let peerId = null;
   let recordingState = { status: "idle", ownerPeerId: null, startedAt: null, error: null };
+  let finishedRecordingState = { status: "unavailable", configured: false, error: null };
   let recordingTimer = null;
   let retryAction = "RETRY";
   let disposed = false;
@@ -124,6 +126,26 @@
     if (recordingState.error) showError(recordingState.error);
   }
 
+  function renderFinishedRecordingState() {
+    if (!shadow) return;
+    const button = shadow.querySelector('[data-action="telegram"]');
+    const { status, configured, error } = finishedRecordingState;
+    button.disabled = !configured || !["ready", "failed"].includes(status);
+    button.classList.toggle("sent", status === "sent");
+    button.textContent = status === "sending" ? "…" : status === "sent" ? "✓" : "➤";
+    if (!configured) button.title = "Set up Telegram first";
+    else if (status === "sending") button.title = "Sending to Telegram";
+    else if (status === "sent") button.title = "Latest lesson sent";
+    else if (["ready", "failed"].includes(status)) button.title = "Send latest recording to Telegram";
+    else button.title = "Record a lesson before sending";
+    button.setAttribute("aria-label", button.title);
+    if (status === "too_large") {
+      showError("Recording too large for Telegram (50 MB max), trim it first.", false);
+    } else if (status === "failed" && error) {
+      showError(error, false);
+    }
+  }
+
   function mount() {
     if (host?.isConnected) return;
     host = document.createElement("div");
@@ -142,6 +164,8 @@
           <button data-action="zoom-out" title="Zoom out">−</button>
           <button data-action="record" title="Start recording" aria-label="Start recording">●</button>
           <span class="recording-time" hidden>00:00</span>
+          <button data-action="telegram" title="Record a lesson before sending" aria-label="Send latest recording to Telegram">➤</button>
+          <button data-action="settings" title="Telegram settings" aria-label="Telegram settings">⚙</button>
         </div>
       </div>`;
     viewport = shadow.querySelector(".viewport");
@@ -159,6 +183,11 @@
         hideError();
         safePost({ type: recordingState.status === "recording" ? "STOP_RECORDING" : "START_RECORDING" });
       }
+      if (action === "telegram") {
+        hideError();
+        safePost({ type: "SEND_LATEST_TO_TELEGRAM" });
+      }
+      if (action === "settings") safePost({ type: "OPEN_OPTIONS" });
       if (action === "retry") {
         hideError();
         safePost({ type: retryAction });
@@ -168,6 +197,7 @@
     window.addEventListener("resize", clampOverlayToViewport);
     applyZoom();
     renderRecordingState();
+    renderFinishedRecordingState();
     safePost({ type: "READY" });
   }
 
@@ -196,11 +226,12 @@
     video?.style.setProperty("--bubblegum-zoom", String(state.zoom));
   }
 
-  function showError(message) {
+  function showError(message, showRetry = true) {
     if (!shadow) return;
     retryAction = /microphone/i.test(message) ? "RETRY_MICROPHONE" : "RETRY";
     const box = shadow.querySelector(".error");
     box.querySelector("span").textContent = message;
+    box.querySelector(".retry").hidden = !showRetry;
     box.hidden = false;
   }
 
@@ -237,6 +268,10 @@
     if (message.type === "RECORDING_STATE") {
       recordingState = message.state;
       renderRecordingState();
+    }
+    if (message.type === "FINISHED_RECORDING_STATE") {
+      finishedRecordingState = message.state;
+      renderFinishedRecordingState();
     }
     if (message.type === "OFFER" && state.enabled) await acceptOffer(message);
     if (message.type === "ICE" && peer) await peer.addIceCandidate(message.candidate).catch(() => {});
