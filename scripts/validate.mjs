@@ -8,7 +8,8 @@ const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"))
 
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.minimum_chrome_version, "116");
-assert.deepEqual(manifest.permissions.sort(), ["activeTab", "downloads", "offscreen", "scripting", "storage", "tabCapture"]);
+assert.deepEqual(manifest.permissions.sort(), ["activeTab", "offscreen", "scripting", "storage", "tabCapture"]);
+assert.deepEqual(manifest.host_permissions, ["https://api.telegram.org/*"]);
 
 const referenced = [
   manifest.background.service_worker,
@@ -20,6 +21,10 @@ const referenced = [
   "permission.js",
   "microphone-permission.html",
   "microphone-permission.js",
+  "options.html",
+  "options.css",
+  "options.js",
+  "lib/telegram.js",
 ];
 await Promise.all([...new Set(referenced)].map((file) => access(join(root, file))));
 

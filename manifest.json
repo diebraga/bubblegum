@@ -4,7 +4,12 @@
   "version": "1.0.0",
   "description": "A square, fixed webcam overlay for Chrome lessons.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "downloads", "offscreen", "scripting", "storage", "tabCapture"],
+  "permissions": ["activeTab", "offscreen", "scripting", "storage", "tabCapture"],
+  "host_permissions": ["https://api.telegram.org/*"],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "action": {
     "default_title": "Toggle Bubblegum"
   },
